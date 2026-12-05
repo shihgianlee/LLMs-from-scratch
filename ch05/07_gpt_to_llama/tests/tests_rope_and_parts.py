@@ -21,7 +21,7 @@ from transformers.models.llama.modeling_llama import LlamaRotaryEmbedding, apply
 transformers_version = transformers.__version__
 
 # LitGPT code function `litgpt_build_rope_cache` from https://github.com/Lightning-AI/litgpt/blob/main/litgpt/model.py
-# LitGPT is licensed under Apache v2: https://github.com/Lightning-AI/litgpt/blob/main/LICENSE
+# LitGPT is licensed under Apache v2: https://github.com/Lightning-AI/litgpt/blob/main/LICENSE.md
 
 
 def litgpt_build_rope_cache(
@@ -75,7 +75,7 @@ def litgpt_build_rope_cache(
 
 
 # LitGPT code from https://github.com/Lightning-AI/litgpt/blob/main/litgpt/model.py
-# LitGPT is licensed under Apache v2: https://github.com/Lightning-AI/litgpt/blob/main/LICENSE
+# LitGPT is licensed under Apache v2: https://github.com/Lightning-AI/litgpt/blob/main/LICENSE.md
 def litgpt_apply_rope(x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor) -> torch.Tensor:
     head_size = x.size(-1)
     x1 = x[..., : head_size // 2]  # (B, nh, T, hs/2)
@@ -83,7 +83,7 @@ def litgpt_apply_rope(x: torch.Tensor, cos: torch.Tensor, sin: torch.Tensor) -> 
     rotated = torch.cat((-x2, x1), dim=-1)  # (B, nh, T, hs)
     if cos.dim() > 1:
         # batch dimensions must align
-        # sin/cos are (B, T, hs) so we unsqeeze -3 for nh
+        # sin/cos are (B, T, hs) so we unsqueeze -3 for nh
         # we count from back because all of apply_rope does
         cos = cos.unsqueeze(-3)
         sin = sin.unsqueeze(-3)

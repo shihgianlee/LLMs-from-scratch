@@ -19,6 +19,7 @@ from llms_from_scratch.kv_cache.utils import KVCache
 from llms_from_scratch.kv_cache.generate import generate_text_simple as generate_text_simple_cached
 
 from llms_from_scratch.kv_cache_batched.qwen3 import Qwen3Model as Qwen3ModelKVBatched
+from llms_from_scratch.kv_cache_batched.utils import KVCache as KVCacheBatched
 from llms_from_scratch.kv_cache_batched.generate import generate_text_simple as generate_text_simple_batched
 
 from llms_from_scratch.utils import download_file
@@ -29,6 +30,7 @@ import shutil
 import tempfile
 import platform
 from collections.abc import Mapping
+from packaging.version import Version
 import pytest
 import torch
 import torch.nn as nn
@@ -209,6 +211,44 @@ def test_qwen3_kvcache_equivalence(cfg_name, request):
     assert torch.allclose(out_full, out_kv, atol=1e-5, rtol=1e-3)
 
 
+@torch.inference_mode()
+@pytest.mark.parametrize("cfg_name", ["dummy_cfg_base", "dummy_cfg_moe"])
+def test_qwen3_batched_kvcache_equivalence(cfg_name, request):
+    cfg = request.getfixturevalue(cfg_name)
+    if cfg["num_experts"] > 0:
+        # Select all experts so routing ties cannot change which experts process a token.
+        cfg = {**cfg, "num_experts_per_tok": cfg["num_experts"]}
+
+    torch.manual_seed(123)
+    model_regular = Qwen3Model(cfg)
+    model_regular.eval()
+
+    model_kv_batched = Qwen3ModelKVBatched(cfg)
+    model_kv_batched.eval()
+    model_kv_batched.load_state_dict(model_regular.state_dict())
+
+    torch.manual_seed(123)
+    input_ids = torch.randint(0, cfg["vocab_size"], (2, 6))
+
+    out_full = model_regular(input_ids)
+
+    cache = KVCacheBatched(n_layers=cfg["n_layers"], batch_size=input_ids.size(0))
+    model_kv_batched.reset_kv_cache(batch_size=input_ids.size(0))
+    logits_stepwise = []
+    for t in range(input_ids.size(1)):
+        logits = model_kv_batched(
+            input_ids[:, t:t + 1],
+            cache=cache,
+            start_pos=model_kv_batched.current_pos.clone()
+        )
+        model_kv_batched.current_pos += 1
+        logits_stepwise.append(logits)
+    out_kv = torch.cat(logits_stepwise, dim=1)
+
+    assert out_full.shape == out_kv.shape, f"Shape mismatch: {out_full.shape} vs {out_kv.shape}"
+    assert torch.allclose(out_full, out_kv, atol=1e-5, rtol=1e-3)
+
+
 @pytest.mark.skipif(not transformers_installed, reason="transformers not installed")
 @pytest.mark.parametrize("context_len", [1024, 8192, 40960])
 def test_rope(context_len):
@@ -329,12 +369,26 @@ def test_model_variants(ModelClass, qwen3_weights_path, generate_fn):
         context_size=QWEN_CONFIG_06_B["context_length"]
     )
     print("Encoded output text:", out)
-    expect = torch.tensor([
+
+    # PyTorch 2.12 changed CPU bf16 normal/uniform sampling, changing seeded weights.
+    # https://github.com/pytorch/pytorch/pull/175988
+    if Version(torch.__version__).release < (2, 12):
+        expected_new_tokens = [[112120, 83942, 60483, 102652, 7414]]
+    else:
+        # bf16 rounding can change the third greedy token; both continuations occur on Linux.
+        expected_new_tokens = [
+            [69468, 119157, 67829, 57827, 132941],
+            [69468, 119157, 79451, 45593, 45384],
+        ]
+
+    expected_outputs = [torch.tensor([
         [151644, 872, 198, 35127, 752, 264, 2805, 16800, 311,
-         3460, 4128,  4119, 13, 151645, 198, 112120, 83942, 60483,
-         102652, 7414]
-    ])
-    assert torch.equal(expect, out)
+         3460, 4128, 4119, 13, 151645, 198] + tokens
+    ]) for tokens in expected_new_tokens]
+    assert any(torch.equal(expect, out) for expect in expected_outputs), (
+        f"Unexpected tokens with PyTorch {torch.__version__} on {platform.system()} {platform.machine()}: "
+        f"{out.tolist()}"
+    )
 
 
 def test_model_KV_noKV():

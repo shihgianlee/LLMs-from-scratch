@@ -186,6 +186,9 @@ def load_weights_into_gpt(gpt, params):
 
 def generate(model, idx, max_new_tokens, context_size, temperature=0.0, top_k=None, eos_id=None):
 
+    if eos_id is not None and idx.shape[0] != 1:
+        raise ValueError("EOS stopping currently supports batch size 1 only")
+
     # For-loop is the same as before: Get logits, and only focus on last time step
     for _ in range(max_new_tokens):
         idx_cond = idx[:, -context_size:]
@@ -209,7 +212,7 @@ def generate(model, idx, max_new_tokens, context_size, temperature=0.0, top_k=No
             logits = logits - logits.max(dim=-1, keepdim=True).values
 
             # Apply softmax to get probabilities
-            probs = torch.softmax(logits, dim=-1)  # (batch_size, context_len)
+            probs = torch.softmax(logits, dim=-1)  # (batch_size, vocab_size)
 
             # Sample from the distribution
             idx_next = torch.multinomial(probs, num_samples=1)  # (batch_size, 1)
